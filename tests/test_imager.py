@@ -150,6 +150,39 @@ class TestDiskImager(unittest.TestCase):
         self.assertIn("speed_mbps", seen[-1])
         self.assertIn("eta_seconds", seen[-1])
 
+    def test_symlink_to_source_is_refused(self):
+        self.write_source()
+        link = self.path("link.bin")
+        try:
+            os.symlink(self.path("source.bin"), link)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks not available")
+        with self.assertRaises(ValueError):
+            create_image(self.path("source.bin"), link, force=True)
+        self.assertGreater(os.path.getsize(self.path("source.bin")), 0)
+
+    def test_force_reimage_leaves_no_stale_segments(self):
+        self.write_source(size=250_000)
+        create_image(self.path("source.bin"), self.path("disk.img"),
+                     split_bytes="100KB")
+        self.assertTrue(os.path.isfile(self.path("disk.img.003")))
+        # Re-image something small over it, without splitting this time.
+        self.write_source(name="small.bin", size=100)
+        create_image(self.path("small.bin"), self.path("disk.img"),
+                     force=True)
+        self.assertTrue(os.path.isfile(self.path("disk.img")))
+        for stale in ("disk.img.001", "disk.img.002", "disk.img.003"):
+            self.assertFalse(os.path.exists(self.path(stale)), stale)
+        ok, _ = verify_image(self.path("disk.img"))
+        self.assertTrue(ok)
+
+    def test_bad_size_text_is_a_clear_error(self):
+        with self.assertRaises(ValueError):
+            parse_size("banana")
+        with self.assertRaises(ValueError):
+            create_image(self.path("source.bin"), self.path("disk.img"),
+                         split_bytes="banana")
+
 
 if __name__ == "__main__":
     unittest.main()
