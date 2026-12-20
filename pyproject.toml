@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "diskimager"
+version = "1.0.0"
+description = "Raw disk imaging with SHA-256/MD5 hashes, split images and verify"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Malik Ahsan Riaz" }]
+
+[project.scripts]
+diskimager = "imager:main"
+
+[tool.setuptools]
+py-modules = ["imager", "gui"]

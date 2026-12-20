@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.img
+*.img.*
+demo_source.bin
+output/
+recovered/
