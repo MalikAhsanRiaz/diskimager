@@ -1,6 +1,6 @@
 # DiskImager
 
-![Python](https://img.shields.io/badge/Python-3.9%2B-blue) ![License](https://img.shields.io/badge/License-MIT-green) ![Tests](https://img.shields.io/badge/Tests-8%20passing-brightgreen)
+![Python](https://img.shields.io/badge/Python-3.9%2B-blue) ![License](https://img.shields.io/badge/License-MIT-green) ![Tests](https://img.shields.io/badge/Tests-11%20passing-brightgreen)
 
 I made this tool because of a simple problem. My other tool,
 MagicCarver, recovers deleted files from a disk image — but first you
@@ -63,6 +63,9 @@ python imager.py image demo_source.bin disk.img --block-size 64KB
 python imager.py image demo_source.bin demo.img --force
 ```
 
+Running the same `image` command again will refuse to overwrite
+`demo.img`. Add `--force` when you really want to replace it.
+
 Every image comes with two extra files next to it:
 `demo.img.manifest.json` (machine-readable record: source, size,
 hashes, times, bad blocks, segments) and `demo.img.log.txt` (the same
@@ -113,6 +116,17 @@ carved out of it with my other tool,
 
 ```bash
 python carver.py carve usb.img
+```
+
+One catch: a split image has no single `usb.img` file, only the
+`.001`, `.002`, ... parts, so MagicCarver cannot open it directly.
+Either image without `--split`, or join the parts back into one file
+first (keep the manifest with the parts, `verify` still works on
+them):
+
+```bash
+cat usb.img.001 usb.img.002 > usb-full.img   # add every part, in order
+python carver.py carve usb-full.img
 ```
 
 ## Installation
@@ -195,6 +209,11 @@ libraries to install.
   that FTK Imager can also make.
 - Bad blocks are filled with zeros and listed in the manifest, so
   offsets in the image still line up with the original drive.
+- For a real device keep `--block-size` a multiple of 512 (the
+  defaults and examples here are). Odd sizes can fail on raw drives
+  even though they work on plain files.
+- The GUI asks before overwriting an existing image; the command
+  line refuses unless you pass `--force`.
 - Only image your own devices, or devices you have permission for.
 
 Made by Malik Ahsan Riaz.

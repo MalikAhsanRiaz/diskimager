@@ -15,6 +15,7 @@ Usage:
 import argparse
 import hashlib
 import json
+import glob
 import os
 import random
 import sys
@@ -40,7 +41,11 @@ def parse_size(text):
                 return int(float(number) * units[suffix])
             except ValueError:
                 break
-    return int(text)
+    try:
+        return int(text)
+    except ValueError:
+        raise ValueError(
+            "size samajh nahi aya: %r (misal: 64KB, 100MB, 1GB)" % text)
 
 
 def _now():
@@ -149,18 +154,28 @@ def create_image(source, destination, block_size=DEFAULT_BLOCK_SIZE,
         split_bytes = parse_size(split_bytes)
         if split_bytes <= 0:
             raise ValueError("split size must be positive")
-    if os.path.abspath(source) == os.path.abspath(destination):
+    # realpath + samefile so a symlink/hardlink to the source is caught
+    # too: imaging a file onto itself would truncate the source to zero.
+    if os.path.realpath(source) == os.path.realpath(destination):
+        raise ValueError("destination must not be the same as the source")
+    if os.path.exists(source) and os.path.exists(destination) \
+            and os.path.samefile(source, destination):
         raise ValueError("destination must not be the same as the source")
 
     manifest_json, log_txt = manifest_paths(destination)
-    targets = [destination, manifest_json, log_txt]
-    if split_bytes:
-        targets.append(destination + ".001")
+    # Old split segments count as existing output too, whichever mode
+    # this run uses, so a re-image never leaves stale .002/.003 parts
+    # from a bigger earlier image sitting next to the new one.
+    old_segments = sorted(
+        path for path in glob.glob(glob.escape(destination) + ".[0-9][0-9][0-9]"))
+    targets = [destination, manifest_json, log_txt] + old_segments
     if not force:
         for target in targets:
             if os.path.exists(target):
                 raise FileExistsError(
                     "%s already exists (use --force to overwrite)" % target)
+    # (Old outputs are removed later, after the source is open, so a
+    # missing source cannot delete a good earlier image.)
 
     parent = os.path.dirname(os.path.abspath(destination))
     os.makedirs(parent, exist_ok=True)
@@ -175,6 +190,10 @@ def create_image(source, destination, block_size=DEFAULT_BLOCK_SIZE,
 
     with _open(source, "rb") as src:
         total = _source_size(src, source)
+        if force:
+            for target in targets:
+                if os.path.isfile(target):
+                    os.remove(target)
         writer = _SegmentWriter(destination, split_bytes)
         try:
             offset = 0

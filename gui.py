@@ -5,6 +5,7 @@ never written to. Hashes are worked out while imaging and saved in a
 manifest next to the image, same as the command line version.
 """
 import os
+import queue
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -79,6 +80,11 @@ class App(tk.Tk):
                  "USB/card ki image banayen.")
         self.say("Note: image hamesha doosri drive par save karein, "
                  "usi drive par nahi jis ki image ban rahi hai.")
+        # The imaging thread never touches Tk directly (that crashes:
+        # "main thread is not in main loop"). It drops messages in this
+        # queue and the main thread picks them up.
+        self._queue = queue.Queue()
+        self.after(100, self._poll_queue)
 
     def _row(self, label, var, cmd):
         frame = tk.Frame(self, bg="#0a0a0f")
@@ -123,6 +129,11 @@ class App(tk.Tk):
                                  "Kam az kam ek hash (SHA-256 ya MD5) "
                                  "select karein.")
             return
+        if os.path.exists(dst) or os.path.exists(dst + ".001"):
+            if not messagebox.askyesno(
+                    "DiskImager",
+                    "%s pehle se mojood hai. Overwrite kar dein?" % dst):
+                return
         split = self.split_var.get().strip() or None
         try:
             if split:
@@ -136,35 +147,50 @@ class App(tk.Tk):
         self.image_btn.config(state="disabled")
         self.progress["value"] = 0
         self.say("\nImaging %s -> %s" % (src, dst))
+        # Read the checkboxes here, on the main thread: Tk variables
+        # are not safe to touch from the worker thread.
         thread = threading.Thread(
             target=self._image_worker,
-            args=(src, dst, block, split), daemon=True)
+            args=(src, dst, block, split,
+                  self.sha_var.get(), self.md5_var.get()), daemon=True)
         thread.start()
 
-    def _image_worker(self, src, dst, block, split):
+    def _image_worker(self, src, dst, block, split, sha, md5):
         try:
             manifest = create_image(
                 src, dst, block_size=block, split_bytes=split,
-                compute_sha256=self.sha_var.get(),
-                compute_md5=self.md5_var.get(),
-                progress=self._on_progress, force=True)
+                compute_sha256=sha, compute_md5=md5,
+                progress=lambda info: self._queue.put(("progress", info)),
+                force=True)
         except (OSError, ValueError) as exc:
-            self.after(0, self._failed, str(exc))
+            self._queue.put(("failed", str(exc)))
             return
-        self.after(0, self._done, manifest)
+        self._queue.put(("done", manifest))
+
+    def _poll_queue(self):
+        try:
+            while True:
+                kind, payload = self._queue.get_nowait()
+                if kind == "progress":
+                    self._on_progress(payload)
+                elif kind == "done":
+                    self._done(payload)
+                elif kind == "failed":
+                    self._failed(payload)
+        except queue.Empty:
+            pass
+        self.after(100, self._poll_queue)
 
     def _on_progress(self, info):
-        def update():
-            if info["percent"] is not None:
-                self.progress["value"] = info["percent"]
-            eta = info["eta_seconds"]
-            eta_text = "--:--" if eta is None else "%02d:%02d" % (
-                int(eta) // 60, int(eta) % 60)
-            self.status.config(
-                text="%.1f%%  %.2f MB/s  ETA %s  bad blocks: %d"
-                     % (info["percent"] or 0, info["speed_mbps"], eta_text,
-                        info["bad_blocks"]))
-        self.after(0, update)
+        if info["percent"] is not None:
+            self.progress["value"] = info["percent"]
+        eta = info["eta_seconds"]
+        eta_text = "--:--" if eta is None else "%02d:%02d" % (
+            int(eta) // 60, int(eta) % 60)
+        self.status.config(
+            text="%.1f%%  %.2f MB/s  ETA %s  bad blocks: %d"
+                 % (info["percent"] or 0, info["speed_mbps"], eta_text,
+                    info["bad_blocks"]))
 
     def _done(self, manifest):
         self.progress["value"] = 100
